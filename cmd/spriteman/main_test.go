@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -51,4 +52,43 @@ func TestCLISubcommands(t *testing.T) {
 	if err := run([]string{"crush", slicedDir}); err != nil {
 		t.Fatalf("run(crush) failed: %v", err)
 	}
+}
+
+func TestConfigFilePreservesFormatAndAlgorithm(t *testing.T) {
+	tmp := t.TempDir()
+	demoDir := filepath.Join(tmp, "sprites")
+	if err := generateDemoSprites(demoDir); err != nil {
+		t.Fatal(err)
+	}
+
+	outPNG := filepath.Join(tmp, "out", "godot_sheet.png")
+	outMeta := filepath.Join(tmp, "out", "godot_sheet.tres")
+	cfgPath := filepath.Join(tmp, "spriteman.json")
+	cfgJSON := `{
+  "input": ` + quoteJSON(demoDir) + `,
+  "output": ` + quoteJSON(outPNG) + `,
+  "meta": ` + quoteJSON(outMeta) + `,
+  "format": "godot",
+  "algorithm": "shelf"
+}
+`
+	if err := os.WriteFile(cfgPath, []byte(cfgJSON), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := run([]string{"pack", "--config", cfgPath, "--preview=false", "--no-color"}); err != nil {
+		t.Fatalf("run(pack --config) failed: %v", err)
+	}
+	raw, err := os.ReadFile(outMeta)
+	if err != nil {
+		t.Fatalf("expected godot .tres output at %s: %v", outMeta, err)
+	}
+	if string(raw[:12]) != "[gd_resource" {
+		t.Errorf("expected Godot .tres output from config format=\"godot\", got:\n%s", string(raw))
+	}
+}
+
+func quoteJSON(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }

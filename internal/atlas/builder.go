@@ -19,7 +19,8 @@ import (
 	"github.com/adhir2099/spriteman/internal/packer"
 )
 
-const Version = "1.0.0"
+// Version is the CLI version string; overridden at build time by GoReleaser ldflags.
+var Version = "1.0.0"
 
 // Config defines all parameters for building a sprite atlas.
 type Config struct {
@@ -286,6 +287,11 @@ func Slice(sheetPath, metaPath, outDir string) (int, error) {
 		return 0, fmt.Errorf("mkdir %s: %w", outDir, err)
 	}
 
+	absOutDir, err := filepath.Abs(outDir)
+	if err != nil {
+		return 0, fmt.Errorf("resolve output dir %s: %w", outDir, err)
+	}
+
 	for _, fr := range doc.Frames {
 		outW := fr.SourceSize.W
 		outH := fr.SourceSize.H
@@ -303,8 +309,11 @@ func Slice(sheetPath, metaPath, outDir string) (int, error) {
 		srcPt := image.Point{X: fr.Frame.X, Y: fr.Frame.Y}
 		draw.Draw(canvas, dstRect, sheet, srcPt, draw.Src)
 
-		cleanName := strings.TrimSuffix(fr.Name, ".png") + ".png"
-		targetPath := filepath.Join(outDir, filepath.FromSlash(cleanName))
+		cleanName := stripPNGExt(fr.Name) + ".png"
+		targetPath, err := safeSlicePath(absOutDir, cleanName)
+		if err != nil {
+			return 0, err
+		}
 		if err := os.MkdirAll(filepath.Dir(targetPath), 0755); err != nil {
 			return 0, err
 		}
@@ -432,7 +441,7 @@ func loadSpritesParallel(rootDir string, files []string, trimAlpha bool) ([]*ima
 				if err != nil {
 					rel = filepath.Base(path)
 				}
-				id := strings.TrimSuffix(filepath.ToSlash(rel), ".png")
+				id := stripPNGExt(filepath.ToSlash(rel))
 				sp, err := imaging.LoadSprite(path, id, trimAlpha)
 				results <- result{sprite: sp, err: err}
 			}
@@ -454,4 +463,24 @@ func loadSpritesParallel(rootDir string, files []string, trimAlpha bool) ([]*ima
 		sprites = append(sprites, r.sprite)
 	}
 	return sprites, nil
+}
+
+func stripPNGExt(name string) string {
+	if len(name) >= 4 && strings.EqualFold(name[len(name)-4:], ".png") {
+		return name[:len(name)-4]
+	}
+	return name
+}
+
+func safeSlicePath(absOutDir, relName string) (string, error) {
+	cleaned := filepath.Clean(filepath.FromSlash(relName))
+	if cleaned == "." || cleaned == "" || filepath.IsAbs(cleaned) || strings.HasPrefix(cleaned, "..") {
+		return "", fmt.Errorf("unsafe frame path %q escapes output directory", relName)
+	}
+	target := filepath.Join(absOutDir, cleaned)
+	rel, err := filepath.Rel(absOutDir, target)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("unsafe frame path %q escapes output directory", relName)
+	}
+	return target, nil
 }

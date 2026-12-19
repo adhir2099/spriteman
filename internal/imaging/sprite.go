@@ -193,17 +193,27 @@ func DrawSpriteWithExtrude(dst *image.NRGBA, src *image.NRGBA, dstRect packer.Re
 		}
 	}
 
-	// 4 Corners extrusion
+	// 4 Corners extrusion (bounds-checked)
 	tl := src.NRGBAAt(0, 0)
 	tr := src.NRGBAAt(w-1, 0)
 	bl := src.NRGBAAt(0, h-1)
 	br := src.NRGBAAt(w-1, h-1)
+	dstW := dst.Bounds().Dx()
+	dstH := dst.Bounds().Dy()
 	for dy := 1; dy <= extrude; dy++ {
 		for dx := 1; dx <= extrude; dx++ {
-			dst.SetNRGBA(dstRect.X-dx, dstRect.Y-dy, tl)
-			dst.SetNRGBA(dstRect.X+w-1+dx, dstRect.Y-dy, tr)
-			dst.SetNRGBA(dstRect.X-dx, dstRect.Y+h-1+dy, bl)
-			dst.SetNRGBA(dstRect.X+w-1+dx, dstRect.Y+h-1+dy, br)
+			if dstRect.X-dx >= 0 && dstRect.Y-dy >= 0 {
+				dst.SetNRGBA(dstRect.X-dx, dstRect.Y-dy, tl)
+			}
+			if dstRect.X+w-1+dx < dstW && dstRect.Y-dy >= 0 {
+				dst.SetNRGBA(dstRect.X+w-1+dx, dstRect.Y-dy, tr)
+			}
+			if dstRect.X-dx >= 0 && dstRect.Y+h-1+dy < dstH {
+				dst.SetNRGBA(dstRect.X-dx, dstRect.Y+h-1+dy, bl)
+			}
+			if dstRect.X+w-1+dx < dstW && dstRect.Y+h-1+dy < dstH {
+				dst.SetNRGBA(dstRect.X+w-1+dx, dstRect.Y+h-1+dy, br)
+			}
 		}
 	}
 }

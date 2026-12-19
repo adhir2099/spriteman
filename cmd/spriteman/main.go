@@ -124,6 +124,11 @@ func runPack(args []string) error {
 		return err
 	}
 
+	visited := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) {
+		visited[f.Name] = true
+	})
+
 	if configPath != "" {
 		raw, err := os.ReadFile(configPath)
 		if err != nil {
@@ -132,8 +137,10 @@ func runPack(args []string) error {
 		if err := json.Unmarshal(raw, &cfg); err != nil {
 			return fmt.Errorf("parse config %s: %w", configPath, err)
 		}
-		// Re-parse flags so explicit CLI flags override config file values
-		_ = fs.Parse(flagArgs)
+		// Re-parse flags so only explicitly passed CLI flags override config file values
+		if err := fs.Parse(flagArgs); err != nil {
+			return err
+		}
 	}
 
 	if positionalDir != "" {
@@ -142,8 +149,16 @@ func runPack(args []string) error {
 		cfg.InputDir = fs.Arg(0)
 	}
 
-	cfg.Format = exporter.Format(strings.ToLower(formatStr))
-	cfg.Algorithm = packer.Algorithm(strings.ToLower(algStr))
+	if visited["f"] || visited["format"] || cfg.Format == "" {
+		cfg.Format = exporter.Format(strings.ToLower(formatStr))
+	} else {
+		cfg.Format = exporter.Format(strings.ToLower(string(cfg.Format)))
+	}
+	if visited["alg"] || cfg.Algorithm == "" {
+		cfg.Algorithm = packer.Algorithm(strings.ToLower(algStr))
+	} else {
+		cfg.Algorithm = packer.Algorithm(strings.ToLower(string(cfg.Algorithm)))
+	}
 
 	report, err := atlas.Build(cfg)
 	if err != nil {

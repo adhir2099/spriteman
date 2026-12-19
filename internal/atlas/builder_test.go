@@ -105,3 +105,58 @@ func writeTestPNG(t *testing.T, p string, img image.Image) {
 		t.Fatal(err)
 	}
 }
+
+func TestSliceRejectsPathTraversalAndHandlesUppercasePNG(t *testing.T) {
+	tmp := t.TempDir()
+	inDir := filepath.Join(tmp, "sprites")
+	if err := os.MkdirAll(inDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	img := image.NewNRGBA(image.Rect(0, 0, 16, 16))
+	for y := 0; y < 16; y++ {
+		for x := 0; x < 16; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 255, G: 0, B: 0, A: 255})
+		}
+	}
+	writeTestPNG(t, filepath.Join(inDir, "HERO.PNG"), img)
+
+	outPNG := filepath.Join(tmp, "out", "atlas.png")
+	outMeta := filepath.Join(tmp, "out", "atlas.json")
+	rep, err := Build(Config{
+		InputDir:   inDir,
+		OutputPNG:  outPNG,
+		OutputMeta: outMeta,
+		Format:     exporter.FormatJSONHash,
+		Algorithm:  packer.AlgorithmMaxRects,
+	})
+	if err != nil {
+		t.Fatalf("Build failed: %v", err)
+	}
+	if len(rep.Document.Frames) != 1 || rep.Document.Frames[0].Name != "HERO" {
+		t.Errorf("expected uppercase HERO.PNG to produce sprite ID \"HERO\", got %+v", rep.Document.Frames)
+	}
+
+	// Malicious atlas JSON attempting path traversal outside slice output dir
+	evilMeta := filepath.Join(tmp, "evil.json")
+	evilJSON := `{
+  "frames": {
+    "../../escaped": {
+      "frame": {"x": 0, "y": 0, "w": 16, "h": 16},
+      "rotated": false,
+      "trimmed": false,
+      "spriteSourceSize": {"x": 0, "y": 0, "w": 16, "h": 16},
+      "sourceSize": {"w": 16, "h": 16}
+    }
+  },
+  "meta": {"image": "atlas.png", "size": {"w": 32, "h": 32}}
+}`
+	if err := os.WriteFile(evilMeta, []byte(evilJSON), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	sliceDir := filepath.Join(tmp, "sliced")
+	if _, err := Slice(outPNG, evilMeta, sliceDir); err == nil {
+		t.Fatalf("expected Slice to reject path traversal frame name, but it succeeded")
+	}
+}

@@ -37,8 +37,9 @@ type Config struct {
 	Dedupe     bool              `json:"dedupe"`
 	PowerOfTwo bool              `json:"powerOfTwo"`
 	Square     bool              `json:"square"`
-	Optimize   bool              `json:"optimize"`
-	Recursive  bool              `json:"recursive"`
+	Optimize      bool              `json:"optimize"`
+	Recursive     bool              `json:"recursive"`
+	AllowRotation bool              `json:"allowRotation,omitempty"`
 }
 
 // DefaultConfig returns sensible production defaults for 2D game engines.
@@ -74,6 +75,7 @@ type BuildReport struct {
 	UniqueSprites    int                 `json:"uniqueSprites"`
 	Deduplicated     int                 `json:"deduplicated"`
 	TrimmedCount     int                 `json:"trimmedCount"`
+	RotatedCount     int                 `json:"rotatedCount,omitempty"`
 	Efficiency       float64             `json:"efficiency"`
 	InputBytes       int64               `json:"inputBytes"`
 	OutputBytes      int64               `json:"outputBytes"`
@@ -91,6 +93,9 @@ func Build(cfg Config) (*BuildReport, error) {
 	}
 	if cfg.Algorithm == "" {
 		cfg.Algorithm = packer.AlgorithmMaxRects
+	}
+	if cfg.AllowRotation && (cfg.Format == exporter.FormatGodot || cfg.Format == exporter.FormatCSS) {
+		return nil, fmt.Errorf("--allow-rotation is only supported with json-hash and json-array formats (Godot AtlasTexture and CSS do not support rotated sub-regions)")
 	}
 	if cfg.OutputPNG == "" {
 		cfg.OutputPNG = "spritesheet.png"
@@ -153,13 +158,14 @@ func Build(cfg Config) (*BuildReport, error) {
 	}
 
 	packRes, err := packer.Pack(packItems, packer.Options{
-		Algorithm:  cfg.Algorithm,
-		MaxWidth:   cfg.MaxWidth,
-		MaxHeight:  cfg.MaxHeight,
-		Padding:    cfg.Padding,
-		Extrude:    cfg.Extrude,
-		PowerOfTwo: cfg.PowerOfTwo,
-		Square:     cfg.Square,
+		Algorithm:     cfg.Algorithm,
+		MaxWidth:      cfg.MaxWidth,
+		MaxHeight:     cfg.MaxHeight,
+		Padding:       cfg.Padding,
+		Extrude:       cfg.Extrude,
+		PowerOfTwo:    cfg.PowerOfTwo,
+		Square:        cfg.Square,
+		AllowRotation: cfg.AllowRotation,
 	})
 	if err != nil {
 		return nil, err
@@ -167,9 +173,15 @@ func Build(cfg Config) (*BuildReport, error) {
 
 	// Composite all unique sprites onto the final RGBA atlas canvas
 	atlasImg := image.NewNRGBA(image.Rect(0, 0, packRes.Width, packRes.Height))
+	rotatedCount := 0
 	for _, sp := range uniqueSprites {
 		rect := packRes.Placements[sp.ID]
-		imaging.DrawSpriteWithExtrude(atlasImg, sp.Image, rect, cfg.Extrude)
+		srcImg := sp.Image
+		if packRes.Rotated[sp.ID] {
+			srcImg = imaging.Rotate90CW(sp.Image)
+			rotatedCount++
+		}
+		imaging.DrawSpriteWithExtrude(atlasImg, srcImg, rect, cfg.Extrude)
 	}
 
 	// Ensure parent directories exist
@@ -199,10 +211,17 @@ func Build(cfg Config) (*BuildReport, error) {
 			aliasOf = primaryID
 		}
 		rect := packRes.Placements[lookupID]
+		isRotated := packRes.Rotated[lookupID]
+		// In TexturePacker/PixiJS/Phaser JSON, frame.w/h remain the unrotated dimensions when rotated=true.
 		frames = append(frames, exporter.FrameEntry{
-			Name:    sp.ID,
-			Frame:   rect,
-			Rotated: false,
+			Name: sp.ID,
+			Frame: packer.Rect{
+				X:      rect.X,
+				Y:      rect.Y,
+				Width:  sp.TrimmedW,
+				Height: sp.TrimmedH,
+			},
+			Rotated: isRotated,
 			Trimmed: sp.WasTrimmed,
 			SpriteSourceSize: packer.Rect{
 				X:      sp.TrimX,
@@ -254,6 +273,7 @@ func Build(cfg Config) (*BuildReport, error) {
 		UniqueSprites: len(uniqueSprites),
 		Deduplicated:  len(sprites) - len(uniqueSprites),
 		TrimmedCount:  trimmedCount,
+		RotatedCount:  rotatedCount,
 		Efficiency:    packRes.Efficiency,
 		InputBytes:    totalInputBytes,
 		OutputBytes:   outBytes,
@@ -306,8 +326,16 @@ func Slice(sheetPath, metaPath, outDir string) (int, error) {
 		dstX := fr.SpriteSourceSize.X
 		dstY := fr.SpriteSourceSize.Y
 		dstRect := image.Rect(dstX, dstY, dstX+fr.Frame.Width, dstY+fr.Frame.Height)
-		srcPt := image.Point{X: fr.Frame.X, Y: fr.Frame.Y}
-		draw.Draw(canvas, dstRect, sheet, srcPt, draw.Src)
+		if fr.Rotated {
+			// In the atlas sheet, a rotated frame occupies fr.Frame.Height x fr.Frame.Width (rotated 90° CW).
+			rotCrop := image.NewNRGBA(image.Rect(0, 0, fr.Frame.Height, fr.Frame.Width))
+			draw.Draw(rotCrop, rotCrop.Bounds(), sheet, image.Point{X: fr.Frame.X, Y: fr.Frame.Y}, draw.Src)
+			upright := imaging.Rotate90CCW(rotCrop)
+			draw.Draw(canvas, dstRect, upright, image.Point{0, 0}, draw.Src)
+		} else {
+			srcPt := image.Point{X: fr.Frame.X, Y: fr.Frame.Y}
+			draw.Draw(canvas, dstRect, sheet, srcPt, draw.Src)
+		}
 
 		cleanName := stripPNGExt(fr.Name) + ".png"
 		targetPath, err := safeSlicePath(absOutDir, cleanName)

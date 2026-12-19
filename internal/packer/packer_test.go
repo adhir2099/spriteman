@@ -108,3 +108,39 @@ func TestPackOverflow(t *testing.T) {
 		t.Fatalf("expected ErrAtlasOverflow, got %v", err)
 	}
 }
+
+func TestPackMaxRectsAllowRotation(t *testing.T) {
+	// Tall sprite (20x100) inside a wide bin (128x64): impossible upright, fits when rotated 90°!
+	items := []Item{
+		{ID: "tall_pillar", Width: 20, Height: 100},
+		{ID: "small_box", Width: 24, Height: 24},
+	}
+
+	if _, err := Pack(items, Options{
+		Algorithm:     AlgorithmMaxRects,
+		MaxWidth:      128,
+		MaxHeight:     64,
+		Padding:       2,
+		AllowRotation: false,
+	}); !errors.Is(err, ErrAtlasOverflow) {
+		t.Fatalf("expected ErrAtlasOverflow without rotation, got %v", err)
+	}
+
+	res, err := Pack(items, Options{
+		Algorithm:     AlgorithmMaxRects,
+		MaxWidth:      128,
+		MaxHeight:     64,
+		Padding:       2,
+		AllowRotation: true,
+	})
+	if err != nil {
+		t.Fatalf("expected Pack with AllowRotation=true to succeed, got: %v", err)
+	}
+	if !res.Rotated["tall_pillar"] {
+		t.Errorf("expected tall_pillar to be rotated")
+	}
+	rect := res.Placements["tall_pillar"]
+	if rect.Width != 100 || rect.Height != 20 {
+		t.Errorf("expected rotated placement 100x20, got %+v", rect)
+	}
+}

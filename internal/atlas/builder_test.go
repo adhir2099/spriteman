@@ -160,3 +160,90 @@ func TestSliceRejectsPathTraversalAndHandlesUppercasePNG(t *testing.T) {
 		t.Fatalf("expected Slice to reject path traversal frame name, but it succeeded")
 	}
 }
+
+func TestBuildAndSliceRoundTripWithRotation(t *testing.T) {
+	tmp := t.TempDir()
+	inDir := filepath.Join(tmp, "sprites")
+	if err := os.MkdirAll(inDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Asymmetric tall sprite (12x48) with distinct corner colors to verify exact orientation after CW -> CCW
+	tall := image.NewNRGBA(image.Rect(0, 0, 12, 48))
+	for y := 0; y < 48; y++ {
+		for x := 0; x < 12; x++ {
+			tall.SetNRGBA(x, y, color.NRGBA{R: 100, G: 120, B: 140, A: 255})
+		}
+	}
+	tall.SetNRGBA(0, 0, color.NRGBA{R: 255, G: 0, B: 0, A: 255})    // top-left: red
+	tall.SetNRGBA(11, 0, color.NRGBA{R: 0, G: 255, B: 0, A: 255})   // top-right: green
+	tall.SetNRGBA(0, 47, color.NRGBA{R: 0, G: 0, B: 255, A: 255})   // bottom-left: blue
+	tall.SetNRGBA(11, 47, color.NRGBA{R: 255, G: 255, B: 0, A: 255}) // bottom-right: yellow
+	writeTestPNG(t, filepath.Join(inDir, "pillar.png"), tall)
+
+	outPNG := filepath.Join(tmp, "out", "rot_atlas.png")
+	outMeta := filepath.Join(tmp, "out", "rot_atlas.json")
+
+	// Force MaxHeight=32 so pillar MUST rotate 90° CW into 48x12 to fit!
+	rep, err := Build(Config{
+		InputDir:      inDir,
+		OutputPNG:     outPNG,
+		OutputMeta:    outMeta,
+		Format:        exporter.FormatJSONHash,
+		Algorithm:     packer.AlgorithmMaxRects,
+		MaxWidth:      128,
+		MaxHeight:     32,
+		Padding:       2,
+		Extrude:       1,
+		Trim:          false,
+		Dedupe:        true,
+		AllowRotation: true,
+	})
+	if err != nil {
+		t.Fatalf("Build with AllowRotation failed: %v", err)
+	}
+	if rep.RotatedCount != 1 || !rep.Document.Frames[0].Rotated {
+		t.Fatalf("expected 1 rotated frame, got count=%d frame=%+v", rep.RotatedCount, rep.Document.Frames[0])
+	}
+	if rep.Document.Frames[0].Frame.Width != 12 || rep.Document.Frames[0].Frame.Height != 48 {
+		t.Errorf("expected unrotated TexturePacker frame dims 12x48, got %+v", rep.Document.Frames[0].Frame)
+	}
+
+	// Verify Godot/CSS rejects --allow-rotation clearly
+	if _, err := Build(Config{
+		InputDir:      inDir,
+		OutputPNG:     outPNG,
+		Format:        exporter.FormatGodot,
+		AllowRotation: true,
+	}); err == nil {
+		t.Errorf("expected error when combining --allow-rotation with --format godot")
+	}
+
+	// Slice back and verify every single corner pixel matches original upright sprite!
+	sliceDir := filepath.Join(tmp, "sliced")
+	if _, err := Slice(outPNG, outMeta, sliceDir); err != nil {
+		t.Fatalf("Slice of rotated atlas failed: %v", err)
+	}
+	f, err := os.Open(filepath.Join(sliceDir, "pillar.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	decoded, err := png.Decode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := image.NewNRGBA(decoded.Bounds())
+	for y := 0; y < 48; y++ {
+		for x := 0; x < 12; x++ {
+			got := decoded.At(x, y)
+			want := tall.NRGBAAt(x, y)
+			gr, gg, gb, ga := got.RGBA()
+			wr, wg, wb, wa := want.RGBA()
+			if gr != wr || gg != wg || gb != wb || ga != wa {
+				t.Fatalf("pixel mismatch at (%d,%d): got (%d,%d,%d,%d) want (%d,%d,%d,%d)", x, y, gr>>8, gg>>8, gb>>8, ga>>8, wr>>8, wg>>8, wb>>8, wa>>8)
+			}
+		}
+	}
+	_ = restored
+}

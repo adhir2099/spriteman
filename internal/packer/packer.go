@@ -57,13 +57,14 @@ type Placement struct {
 
 // Options configures the packing constraints and layout algorithm.
 type Options struct {
-	Algorithm   Algorithm
-	MaxWidth    int
-	MaxHeight   int
-	Padding     int  // Transparent spacing between sprites
-	Extrude     int  // Edge pixel extrusion per side
-	PowerOfTwo  bool // Force output dimensions to powers of 2
-	Square      bool // Force output width == height
+	Algorithm     Algorithm
+	MaxWidth      int
+	MaxHeight     int
+	Padding       int  // Transparent spacing between sprites
+	Extrude       int  // Edge pixel extrusion per side
+	PowerOfTwo    bool // Force output dimensions to powers of 2
+	Square        bool // Force output width == height
+	AllowRotation bool // Allow 90-degree CW sprite rotation in MaxRects for tighter packing
 }
 
 // Result holds the final atlas dimensions, sprite placements, and efficiency metrics.
@@ -71,6 +72,7 @@ type Result struct {
 	Width      int
 	Height     int
 	Placements map[string]Rect
+	Rotated    map[string]bool
 	UsedArea   int
 	TotalArea  int
 	Efficiency float64
@@ -95,6 +97,7 @@ func Pack(items []Item, opts Options) (*Result, error) {
 			Width:      1,
 			Height:     1,
 			Placements: make(map[string]Rect),
+			Rotated:    make(map[string]bool),
 		}, nil
 	}
 
@@ -109,6 +112,7 @@ func Pack(items []Item, opts Options) (*Result, error) {
 	}
 
 	margin := opts.Padding + (opts.Extrude * 2)
+	allowRot := opts.AllowRotation && opts.Algorithm == AlgorithmMaxRects
 
 	// Validate single-item bounds and compute total area
 	totalSpriteArea := 0
@@ -140,21 +144,34 @@ func Pack(items []Item, opts Options) (*Result, error) {
 		}
 		reqW := it.Width + margin*2
 		reqH := it.Height + margin*2
-		if reqW > opts.MaxWidth || reqH > opts.MaxHeight {
+		fitsUpright := reqW <= opts.MaxWidth && reqH <= opts.MaxHeight
+		fitsRotated := allowRot && reqH <= opts.MaxWidth && reqW <= opts.MaxHeight
+		if !fitsUpright && !fitsRotated {
 			return nil, fmt.Errorf("%w: sprite %q (%dx%d with margin %d) exceeds max (%dx%d)",
 				ErrAtlasOverflow, it.ID, reqW, reqH, margin, opts.MaxWidth, opts.MaxHeight)
 		}
 		totalSpriteArea += it.Width * it.Height
 		paddedArea += (it.Width + margin) * (it.Height + margin)
-		if reqW > maxItemW {
-			maxItemW = reqW
-		}
-		if reqH > maxItemH {
-			maxItemH = reqH
+		if allowRot {
+			minSide := min(reqW, reqH)
+			if minSide > maxItemW {
+				maxItemW = minSide
+			}
+			if minSide > maxItemH {
+				maxItemH = minSide
+			}
+		} else {
+			if reqW > maxItemW {
+				maxItemW = reqW
+			}
+			if reqH > maxItemH {
+				maxItemH = reqH
+			}
 		}
 	}
 
 	var placements map[string]Rect
+	var rotated map[string]bool
 	var boundsW, boundsH int
 	var err error
 
@@ -162,15 +179,23 @@ func Pack(items []Item, opts Options) (*Result, error) {
 	case AlgorithmGrid:
 		placements, boundsW, boundsH, err = packGrid(sorted, opts, margin)
 	case AlgorithmShelf:
-		placements, boundsW, boundsH, err = packWithGrowingBins(sorted, opts, margin, maxItemW, maxItemH, paddedArea, tryPackShelf)
+		placements, rotated, boundsW, boundsH, err = packWithGrowingBins(sorted, opts, margin, maxItemW, maxItemH, paddedArea, func(it []Item, bw, bh, m int) (map[string]Rect, map[string]bool, int, int, bool) {
+			p, uw, uh, ok := tryPackShelf(it, bw, bh, m)
+			return p, nil, uw, uh, ok
+		})
 	case AlgorithmMaxRects:
 		fallthrough
 	default:
-		placements, boundsW, boundsH, err = packWithGrowingBins(sorted, opts, margin, maxItemW, maxItemH, paddedArea, tryPackMaxRects)
+		placements, rotated, boundsW, boundsH, err = packWithGrowingBins(sorted, opts, margin, maxItemW, maxItemH, paddedArea, func(it []Item, bw, bh, m int) (map[string]Rect, map[string]bool, int, int, bool) {
+			return tryPackMaxRects(it, bw, bh, m, allowRot)
+		})
 	}
 
 	if err != nil {
 		return nil, err
+	}
+	if rotated == nil {
+		rotated = make(map[string]bool)
 	}
 
 	finalW, finalH := finalizeDimensions(boundsW, boundsH, opts)
@@ -189,15 +214,16 @@ func Pack(items []Item, opts Options) (*Result, error) {
 		Width:      finalW,
 		Height:     finalH,
 		Placements: placements,
+		Rotated:    rotated,
 		UsedArea:   totalSpriteArea,
 		TotalArea:  totalArea,
 		Efficiency: eff,
 	}, nil
 }
 
-type binTryFunc func(items []Item, binW, binH, margin int) (map[string]Rect, int, int, bool)
+type binTryFunc func(items []Item, binW, binH, margin int) (map[string]Rect, map[string]bool, int, int, bool)
 
-func packWithGrowingBins(items []Item, opts Options, margin, minW, minH, estArea int, tryFn binTryFunc) (map[string]Rect, int, int, error) {
+func packWithGrowingBins(items []Item, opts Options, margin, minW, minH, estArea int, tryFn binTryFunc) (map[string]Rect, map[string]bool, int, int, error) {
 	side := 16
 	for side*side < estArea {
 		side += 4
@@ -206,6 +232,7 @@ func packWithGrowingBins(items []Item, opts Options, margin, minW, minH, estArea
 	// Test multiple aspect-ratio widths to find the tightest bounding box area
 	multipliers := []float64{0.85, 0.95, 1.0, 1.1, 1.2, 1.35, 1.5, 1.75, 2.0}
 	var bestPlaced map[string]Rect
+	var bestRotated map[string]bool
 	bestW, bestH := 0, 0
 	bestFinalArea := 0
 
@@ -219,7 +246,7 @@ func packWithGrowingBins(items []Item, opts Options, margin, minW, minH, estArea
 			continue
 		}
 
-		if placed, usedW, usedH, ok := tryFn(items, candW, candH, margin); ok {
+		if placed, rotated, usedW, usedH, ok := tryFn(items, candW, candH, margin); ok {
 			fw, fh := finalizeDimensions(usedW, usedH, opts)
 			if fw > opts.MaxWidth || fh > opts.MaxHeight {
 				continue
@@ -228,6 +255,7 @@ func packWithGrowingBins(items []Item, opts Options, margin, minW, minH, estArea
 			// Prefer smaller area, and break ties by closeness to square aspect ratio
 			if bestPlaced == nil || area < bestFinalArea || (area == bestFinalArea && absDiff(fw, fh) < absDiff(bestW, bestH)) {
 				bestPlaced = placed
+				bestRotated = rotated
 				bestW = usedW
 				bestH = usedH
 				bestFinalArea = area
@@ -236,15 +264,15 @@ func packWithGrowingBins(items []Item, opts Options, margin, minW, minH, estArea
 	}
 
 	if bestPlaced != nil {
-		return bestPlaced, bestW, bestH, nil
+		return bestPlaced, bestRotated, bestW, bestH, nil
 	}
 
 	// Fallback: try full MaxWidth x MaxHeight
-	if placed, usedW, usedH, ok := tryFn(items, opts.MaxWidth, opts.MaxHeight, margin); ok {
-		return placed, usedW, usedH, nil
+	if placed, rotated, usedW, usedH, ok := tryFn(items, opts.MaxWidth, opts.MaxHeight, margin); ok {
+		return placed, rotated, usedW, usedH, nil
 	}
 
-	return nil, 0, 0, fmt.Errorf("%w: could not fit %d sprites within %dx%d",
+	return nil, nil, 0, 0, fmt.Errorf("%w: could not fit %d sprites within %dx%d",
 		ErrAtlasOverflow, len(items), opts.MaxWidth, opts.MaxHeight)
 }
 

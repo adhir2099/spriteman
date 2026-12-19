@@ -20,37 +20,61 @@ func newMaxRectsBin(width, height int) *maxRectsBin {
 }
 
 // insert finds the best position for a w x h rectangle using Best Short Side Fit (BSSF).
-func (b *maxRectsBin) insert(w, h int) (Rect, bool) {
+// When allowRotation is true and w != h, it also evaluates a 90-degree rotated (h x w) placement.
+func (b *maxRectsBin) insert(w, h int, allowRotation bool) (Rect, bool, bool) {
 	bestNode := Rect{}
 	bestShortSideFit := math.MaxInt
 	bestLongSideFit := math.MaxInt
+	bestRotated := false
 	found := false
 
-	for _, free := range b.freeRects {
-		if free.Width >= w && free.Height >= h {
-			leftoverHoriz := free.Width - w
-			leftoverVert := free.Height - h
-			shortSideFit := min(leftoverHoriz, leftoverVert)
-			longSideFit := max(leftoverHoriz, leftoverVert)
+	consider := func(free Rect, candW, candH int, isRot bool) {
+		if free.Width < candW || free.Height < candH {
+			return
+		}
+		leftoverHoriz := free.Width - candW
+		leftoverVert := free.Height - candH
+		shortSideFit := min(leftoverHoriz, leftoverVert)
+		longSideFit := max(leftoverHoriz, leftoverVert)
 
-			if shortSideFit < bestShortSideFit ||
-				(shortSideFit == bestShortSideFit && longSideFit < bestLongSideFit) ||
-				(shortSideFit == bestShortSideFit && longSideFit == bestLongSideFit &&
-					(free.Y < bestNode.Y || (free.Y == bestNode.Y && free.X < bestNode.X))) {
-				bestNode = Rect{X: free.X, Y: free.Y, Width: w, Height: h}
-				bestShortSideFit = shortSideFit
-				bestLongSideFit = longSideFit
-				found = true
+		better := false
+		if !found {
+			better = true
+		} else if shortSideFit < bestShortSideFit {
+			better = true
+		} else if shortSideFit == bestShortSideFit && longSideFit < bestLongSideFit {
+			better = true
+		} else if shortSideFit == bestShortSideFit && longSideFit == bestLongSideFit {
+			if free.Y < bestNode.Y || (free.Y == bestNode.Y && free.X < bestNode.X) {
+				better = true
+			} else if free.Y == bestNode.Y && free.X == bestNode.X && bestRotated && !isRot {
+				// Prefer upright orientation on an exact tie
+				better = true
 			}
+		}
+
+		if better {
+			bestNode = Rect{X: free.X, Y: free.Y, Width: candW, Height: candH}
+			bestShortSideFit = shortSideFit
+			bestLongSideFit = longSideFit
+			bestRotated = isRot
+			found = true
+		}
+	}
+
+	for _, free := range b.freeRects {
+		consider(free, w, h, false)
+		if allowRotation && w != h {
+			consider(free, h, w, true)
 		}
 	}
 
 	if !found {
-		return Rect{}, false
+		return Rect{}, false, false
 	}
 
 	b.placeRect(bestNode)
-	return bestNode, true
+	return bestNode, bestRotated, true
 }
 
 func (b *maxRectsBin) placeRect(placed Rect) {
@@ -133,27 +157,33 @@ func pruneFreeList(rects []Rect) []Rect {
 	return pruned
 }
 
-func tryPackMaxRects(items []Item, binW, binH, margin int) (map[string]Rect, int, int, bool) {
+func tryPackMaxRects(items []Item, binW, binH, margin int, allowRotation bool) (map[string]Rect, map[string]bool, int, int, bool) {
 	bin := newMaxRectsBin(binW, binH)
 	placements := make(map[string]Rect, len(items))
+	rotated := make(map[string]bool)
 	usedW, usedH := 0, 0
 
 	for _, it := range items {
 		paddedW := it.Width + margin*2
 		paddedH := it.Height + margin*2
 
-		node, ok := bin.insert(paddedW, paddedH)
+		node, isRot, ok := bin.insert(paddedW, paddedH, allowRotation)
 		if !ok {
-			return nil, 0, 0, false
+			return nil, nil, 0, 0, false
 		}
 
-		actual := Rect{
+		actualW, actualH := it.Width, it.Height
+		if isRot {
+			actualW, actualH = it.Height, it.Width
+			rotated[it.ID] = true
+		}
+
+		placements[it.ID] = Rect{
 			X:      node.X + margin,
 			Y:      node.Y + margin,
-			Width:  it.Width,
-			Height: it.Height,
+			Width:  actualW,
+			Height: actualH,
 		}
-		placements[it.ID] = actual
 
 		if node.X+node.Width > usedW {
 			usedW = node.X + node.Width
@@ -163,5 +193,5 @@ func tryPackMaxRects(items []Item, binW, binH, margin int) (map[string]Rect, int
 		}
 	}
 
-	return placements, usedW, usedH, true
+	return placements, rotated, usedW, usedH, true
 }

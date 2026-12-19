@@ -98,6 +98,7 @@ func runPack(args []string) error {
 	fs.BoolVar(&cfg.PowerOfTwo, "pot", cfg.PowerOfTwo, "Force power-of-two atlas dimensions (256, 512, 1024...)")
 	fs.BoolVar(&cfg.Square, "square", cfg.Square, "Force square atlas dimensions (width == height)")
 	fs.BoolVar(&cfg.Optimize, "optimize", cfg.Optimize, "Quantize to 8-bit 256-color indexed PNG for smaller file size")
+	fs.BoolVar(&cfg.AllowRotation, "allow-rotation", cfg.AllowRotation, "Allow 90-degree CW sprite rotation in MaxRects (json-hash / json-array)")
 	fs.BoolVar(&cfg.Recursive, "recursive", cfg.Recursive, "Scan subdirectories recursively")
 	fs.BoolVar(&preview, "preview", true, "Render ASCII layout preview in terminal")
 	fs.BoolVar(&jsonOut, "json", false, "Print machine-readable JSON build report")
@@ -362,8 +363,12 @@ func printBuildReport(r *atlas.BuildReport, showPreview, noColor bool) {
 	fmt.Printf("  %sAtlas Output:%s  %s (%dx%d px)\n", col(cBold), col(cReset), r.OutputPNG, r.AtlasWidth, r.AtlasHeight)
 	fmt.Printf("  %sMetadata:%s      %s (%s)\n", col(cBold), col(cReset), r.OutputMeta, r.Format)
 	fmt.Printf("  %sAlgorithm:%s     %s\n", col(cBold), col(cReset), r.Algorithm)
-	fmt.Printf("  %sSprites:%s       %d total (%d packed, %d deduplicated, %d alpha-trimmed)\n",
+	fmt.Printf("  %sSprites:%s       %d total (%d packed, %d deduplicated, %d alpha-trimmed",
 		col(cBold), col(cReset), r.TotalSprites, r.UniqueSprites, r.Deduplicated, r.TrimmedCount)
+	if r.RotatedCount > 0 {
+		fmt.Printf(", %d rotated", r.RotatedCount)
+	}
+	fmt.Printf(")\n")
 	fmt.Printf("  %sEfficiency:%s    %s%.1f%%%s density\n",
 		col(cBold), col(cReset), col(cGreen), r.Efficiency, col(cReset))
 	fmt.Printf("  %sBundle Size:%s   %s -> %s%s%s (completed in %s%.2fms%s)\n",
@@ -400,10 +405,14 @@ func renderASCIIPreview(doc *exporter.AtlasDocument, atlasW, atlasH int, noColor
 		sym := symbols[symIdx%len(symbols)]
 		symIdx++
 
+		fw, fh := f.Frame.Width, f.Frame.Height
+		if f.Rotated {
+			fw, fh = f.Frame.Height, f.Frame.Width
+		}
 		x0 := (f.Frame.X * gridW) / max(1, atlasW)
 		y0 := (f.Frame.Y * gridH) / max(1, atlasH)
-		x1 := ((f.Frame.X + f.Frame.Width) * gridW) / max(1, atlasW)
-		y1 := ((f.Frame.Y + f.Frame.Height) * gridH) / max(1, atlasH)
+		x1 := ((f.Frame.X + fw) * gridW) / max(1, atlasW)
+		y1 := ((f.Frame.Y + fh) * gridH) / max(1, atlasH)
 		if x1 <= x0 {
 			x1 = min(gridW, x0+1)
 		}

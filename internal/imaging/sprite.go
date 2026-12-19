@@ -368,3 +368,29 @@ func QuantizeToPaletted(src *image.NRGBA) *image.Paletted {
 	}
 	return dst
 }
+
+// Rotate90CW rotates src 90 degrees clockwise, returning a new H x W NRGBA image.
+func Rotate90CW(src *image.NRGBA) *image.NRGBA {
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	dst := image.NewNRGBA(image.Rect(0, 0, h, w))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			dst.SetNRGBA(h-1-y, x, src.NRGBAAt(b.Min.X+x, b.Min.Y+y))
+		}
+	}
+	return dst
+}
+
+// Rotate90CCW rotates src 90 degrees counter-clockwise (exact inverse of Rotate90CW).
+func Rotate90CCW(src *image.NRGBA) *image.NRGBA {
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	dst := image.NewNRGBA(image.Rect(0, 0, h, w))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			dst.SetNRGBA(y, w-1-x, src.NRGBAAt(b.Min.X+x, b.Min.Y+y))
+		}
+	}
+	return dst
+}

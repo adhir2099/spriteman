@@ -20,7 +20,7 @@ import (
 )
 
 // Version is the CLI version string; overridden at build time by GoReleaser ldflags.
-var Version = "1.0.0"
+var Version = "1.1.0"
 
 // Config defines all parameters for building a sprite atlas.
 type Config struct {

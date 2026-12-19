@@ -8,110 +8,53 @@
 [![CI](https://github.com/adhir2099/spriteman/actions/workflows/ci.yml/badge.svg)](https://github.com/adhir2099/spriteman/actions)
 [![Release](https://img.shields.io/github/v/release/adhir2099/spriteman?color=7c3aed)](https://github.com/adhir2099/spriteman/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-amber.svg)](LICENSE)
-[![Dependencies](https://img.shields.io/badge/dependencies-zero-brightgreen.svg)](#features)
 
-**Fast, zero-dependency 2D Sprite Sheet & Asset Packer CLI written in pure Go**
+**Zero-dependency 2D sprite sheet & texture atlas packer CLI written in Go.**
 
-`spriteman` takes a directory of loose `.png` sprites and packs them into an optimized texture atlas with ready-to-use coordinate metadata for **Godot 4**, **PixiJS**, **Phaser 3**, **TexturePacker**, and **Web CSS**—all in a few milliseconds.
+`spriteman` packs directories of loose `.png` sprites into optimized texture atlases with coordinate metadata for **Godot 4**, **PixiJS**, **Phaser 3**, **TexturePacker**, and **Web CSS**.
 
----
+## What It Does
 
-## What Does This Do?
-
-When building a 2D game (in **Godot**, **PixiJS**, **Phaser**, or **Unity**) or a website with lots of icons, you usually start with a folder of **loose `.png` files**:
+Instead of loading dozens or hundreds of individual `.png` files at runtime (causing extra HTTP requests, GPU texture switches, and wasted transparent padding), `spriteman` trims alpha margins, deduplicates identical frames, packs unique sprites into a single texture atlas, and exports engine-ready metadata:
 
 ```text
-my_game_sprites/
-  ├── hero_idle_1.png
-  ├── hero_attack.png
-  ├── iron_sword.png
-  ├── oak_shield.png
-  └── slime_green.png
-```
-
-If your game tries to load 100 separate image files one by one:
-* 🔴 **Slow loading:** The game engine or browser has to make 100 separate file requests
-* 🔴 **Laggy performance (Low FPS):** The graphics card (GPU) must switch textures 100 times per frame ("high draw calls"), causing stuttering
-* 🔴 **Wasted memory:** Most sprites have large transparent borders around them taking up memory for empty air
-
-### The Solution
-
-`spriteman` packs all your loose sprites together like a master Tetris player:
-
-```text
-[ Folder of Loose PNGs ]
-  hero.png, sword.png, shield.png...
-                  │
-                  ▼  run `spriteman pack`
-  ┌─────────────────────────────────────────────────────────┐
-  │  1. One Single Combined Image (spritesheet.png)         │
-  │     All your sprites packed tightly into 1 texture.     │
-  │                                                         │
-  │  2. A GPS Coordinate Map (spritesheet.json)             │
-  │     Tells your game engine:                             │
-  │     "sword is at x:0, y:0"                              │
-  │     "hero is at x:18, y:0"                              │
-  └─────────────────────────────────────────────────────────┘
-```
-
-Your game loads **just 1 single image**, runs at silky-smooth 60+ FPS, and consumes **50–70% less memory** thanks to automatic alpha trimming and 8-bit PNG color compression!
-
----
-
-```text
-  spriteman v1.0.0 — 2D Sprite Sheet & Asset Packer
+  spriteman v1.1.0 — 2D Sprite Sheet & Asset Packer
   ──────────────────────────────────────────────────────
-  Atlas Output:  examples/dist/rpg_atlas.png (134x136 px)
+  Atlas Output:  examples/dist/rpg_atlas.png (132x139 px)
   Metadata:      examples/dist/rpg_atlas.json (json-hash)
   Algorithm:     maxrects
   Sprites:       10 total (9 packed, 1 deduplicated, 10 alpha-trimmed)
-  Efficiency:    60.2% density (excl. padding/extrusion)
-  Bundle Size:   2.5 KB -> 658 B (completed in 4.82ms)
-
-  ASCII Visual Map:
-  ┌────────────────────────────────────────────────┐
-  │·DDDDDDDDDDDDDDDDD···AAAAAAAAAAA···GGGGGGGGG····│
-  │·DDDDDDDDDDDDDDDDD···AAAAAAAAAAA···GGGGGGGGG····│
-  │·DDDDDDDDDDDDDDDDD···AAAAAAAAAAA···GGGGGGGGG····│
-  │·DDDDDDDDDDDDDDDDD···AAAAAAAAAAA···HHHHHHHHHHH··│
-  │···································HHHHHHHHHHH··│
-  │·EEEEEEEEEEEEE··FFFFFFF············HHHHHHHHHHH··│
-  │·EEEEEEEEEEEEE··FFFFFFF············BBBBBBBB·····│
-  │·EEEEEEEEEEEEE··FFFFFFF············BBBBBBBB·····│
-  │·IIIIIIIIIIIIIIIII···CCCCCCC····················│
-  │·IIIIIIIIIIIIIIIII···CCCCCCC····················│
-  └────────────────────────────────────────────────┘
+  Efficiency:    59.8% density
+  Bundle Size:   2.5 KB -> 637 B (completed in 3.67ms)
 ```
 
 <p align="center">
-  <img src="assets/rpg-atlas-2x.png" alt="Packed RPG Sprite Sheet Output (10 loose sprites in 134x136 px, 658 B)" width="268" />
+  <img src="assets/rpg-atlas-2x.png" alt="Packed RPG Sprite Sheet Output" width="268" />
   <br />
-  <sub><b>Actual output from <code>spriteman demo</code>:</b> 10 loose sprites packed into a single 134×136 indexed PNG (658 bytes)</sub>
+  <sub><b>Output from <code>spriteman demo</code>:</b> 10 loose sprites packed into a single indexed PNG</sub>
 </p>
-
----
 
 ## Features
 
-* **Zero External Dependencies:** Built 100% on the Go standard library (`image`, `image/png`, `image/draw`, `crypto/sha256`). Compiles to a single static binary on Windows, macOS, and Linux
-* **Automatic Alpha Trimming (`--trim`):** Strips transparent borders around sprites to maximize atlas density while recording exact `spriteSourceSize` and `sourceSize` offsets so engines render sprites in their original positions.
-* **SHA-256 Frame Deduplication (`--dedupe`):** Detects identical animation frames, packs the pixel buffer **once**, and aliases duplicate frame names to the same atlas coordinates.
-* **WebGL / GPU Edge Extrusion (`--extrude`):** Duplicates border pixels outward to eliminate texture seam bleeding during mipmapping or bilinear filtering.
-* **Built-in 8-bit PNG Quantization (`--optimize` / `spriteman crush`):** Converts RGBA atlases into 256-color indexed PNGs with `BestCompression`, shrinking file sizes by **50–75%**.
-* **Multi-Engine Exporters (`--format`):**
-  * `json-hash` — PixiJS, Phaser 3, TexturePacker Hash JSON
-  * `json-array` — TexturePacker Array JSON
-  * `godot` — Godot 4 `.tres` `SpriteFrames` / `AtlasTexture` resource
-  * `css` — Web CSS sprite classes with `background-position`
-* **Round-Trip Atlas Slicer (`spriteman slice`):** Unpacks an existing sprite sheet + JSON back into individual PNG frames (restoring original un-trimmed dimensions).
-
----
+- **Standard-Library Only:** Built purely on Go's standard library (`image`, `image/png`, `image/draw`, `crypto/sha256`). Compiles to a single static binary on Linux, macOS, and Windows.
+- **MaxRects, Shelf, and Grid Packers (`--alg`):** Supports MaxRects (Best Short Side Fit), Shelf (FFDH), and uniform Grid packing, plus Power-of-Two (`--pot`) and square (`--square`) texture constraints.
+- **90° Sprite Rotation (`--allow-rotation`):** Optionally rotates non-square sprites 90° clockwise in MaxRects for tighter packing with `json-hash` / `json-array` metadata and full upright restoration in `spriteman slice`.
+- **Automatic Alpha Trimming (`--trim`):** Strips transparent borders while recording `spriteSourceSize` and `sourceSize` offsets.
+- **SHA-256 Frame Deduplication (`--dedupe`):** Detects identical pixel buffers, packs them once, and aliases duplicate frame names to the same atlas coordinates.
+- **Edge Extrusion (`--extrude`):** Duplicates border pixels outward to prevent texture seam bleeding under bilinear filtering or mipmapping.
+- **8-bit PNG Quantization (`--optimize` / `spriteman crush`):** Converts RGBA atlases into 256-color indexed PNGs (lossless exact palette when ≤ 256 colors; histogram quantization above 256).
+- **Multi-Engine Exporters (`--format`):**
+  - `json-hash` — PixiJS, Phaser 3, TexturePacker Hash JSON
+  - `json-array` — TexturePacker Array JSON
+  - `godot` — Godot 4 `.tres` `SpriteFrames` / `AtlasTexture` resource with optional `--group-animations`, `--res-path`, and `--fps`
+  - `css` — Web CSS sprite classes with `background-position`
+- **Round-Trip Slicer (`spriteman slice`):** Unpacks a sprite sheet + JSON back into individual PNG frames (restoring original un-trimmed dimensions and un-rotating rotated frames, with path-traversal protection).
 
 ## Installation
 
-### Prebuilt Binaries (Windows, macOS, Linux — No Go Required)
+### Prebuilt Binaries
 
-Download the latest archive directly from the [GitHub Releases](https://github.com/adhir2099/spriteman/releases/latest) page and extract `spriteman` into your `PATH`.
+Download the latest archive for Linux, macOS, or Windows from [GitHub Releases](https://github.com/adhir2099/spriteman/releases/latest) and place `spriteman` in your `PATH`.
 
 ### Via `go install`
 
@@ -127,50 +70,31 @@ cd spriteman
 go build -o spriteman ./cmd/spriteman
 ```
 
----
-
-## Quick Start
-
-### 1. Try the Built-in Interactive Demo
-
-Generate 10 sample RPG pixel-art sprites and pack them immediately:
+## Usage
 
 ```bash
+# Generate 10 sample RPG sprites and pack them
 spriteman demo
-```
 
-### 2. Pack a Directory of Sprites
+# Pack for PixiJS / Phaser with 2px padding, 1px extrusion, 90° rotation, and 8-bit quantization
+spriteman pack ./assets/sprites -o ./dist/characters.png --padding 2 --extrude 1 --allow-rotation --optimize
 
-```bash
-# Pack for PixiJS / Phaser with 2px padding, 1px edge extrusion, and 8-bit PNG optimization
-spriteman pack ./assets/sprites -o ./dist/characters.png --padding 2 --extrude 1 --optimize
+# Pack for Godot 4 with automatic animation grouping (hero_idle_1, hero_idle_2 -> "hero_idle")
+spriteman pack ./assets/hero -o ./godot/hero_atlas.png \
+  --format godot --res-path res://assets/hero --group-animations --fps 12 --pot
 
-# Pack for Godot 4 (.tres resource) with Power-of-Two texture dimensions
-spriteman pack ./assets/hero -o ./godot/hero_atlas.png --format godot --pot
-
-# Pack UI icons into a CSS Sprite Sheet for web projects
+# Pack UI icons into a CSS sprite sheet
 spriteman pack ./public/icons -o ./public/sprites.png --format css
-```
 
-### 3. Slice an Atlas Back into Individual Frames
-
-```bash
+# Slice an atlas back into individual PNG frames
 spriteman slice ./dist/characters.png --meta ./dist/characters.json -o ./unpacked_frames
-```
 
-### 4. Crush / Optimize Existing PNG Assets In-Place
-
-```bash
+# Quantize / recompress existing PNGs in-place
 spriteman crush ./assets/ui --quantize
-```
 
-### 5. Inspect an Atlas Metadata File
-
-```bash
+# Inspect atlas occupancy and deduplication stats
 spriteman inspect ./dist/characters.json
 ```
-
----
 
 ## CLI Flags (`spriteman pack`)
 
@@ -185,24 +109,22 @@ spriteman inspect ./dist/characters.json
 | `--extrude <px>` | `0` | Edge pixel extrusion count to prevent WebGL bleed |
 | `--trim` | `true` | Strip transparent margins and preserve `sourceSize` |
 | `--dedupe` | `true` | Alias identical frames to the same atlas coordinates |
+| `--allow-rotation` | `false` | Allow 90° CW sprite rotation in MaxRects (`json-hash` / `json-array`) |
 | `--pot` | `false` | Force Power-of-Two dimensions (`128`, `256`, `512`, `1024`...) |
 | `--square` | `false` | Force square dimensions (`width == height`) |
 | `--optimize` | `false` | Quantize to 8-bit 256-color indexed PNG |
+| `--res-path <path>` | `res://` | Godot `res://` texture directory prefix (`--format godot`) |
+| `--group-animations` | `false` | Group numbered frames into named Godot `SpriteFrames` animations |
+| `--fps <num>` | `10` | Godot animation speed in FPS |
 | `--max-width <px>` | `4096` | Maximum allowed atlas width |
 | `--max-height <px>` | `4096` | Maximum allowed atlas height |
-| `--config <file>` | — | Load settings from a `spriteman.json` file |
+| `--config <file>` | — | Load settings from a `spriteman.json` file (explicit CLI flags override) |
 | `--preview` | `true` | Render ASCII layout visualization in terminal |
 | `--json` | `false` | Output machine-readable JSON build report for CI |
 
----
-
 ## Configuration File (`spriteman.json`)
 
-Generate a reusable config file for your project:
-
-```bash
-spriteman init
-```
+Generate a starter config with `spriteman init`, customize it, and run `spriteman pack --config spriteman.json`:
 
 ```json
 {
@@ -217,6 +139,7 @@ spriteman init
   "extrude": 1,
   "trim": true,
   "dedupe": true,
+  "allowRotation": false,
   "powerOfTwo": false,
   "square": false,
   "optimize": true,
@@ -224,23 +147,30 @@ spriteman init
 }
 ```
 
-Then build with:
+## Benchmarks
 
-```bash
-spriteman pack --config spriteman.json
-```
+Measured via `go test -bench=. -benchmem -run='^$' ./...` on Windows (`amd64`, Intel Core i5-11400H):
 
----
+| Benchmark | Time / op | Memory / op | Allocs / op |
+| :--- | ---: | ---: | ---: |
+| `BenchmarkPackShelf100Sprites` | ~135 µs | 100 KB | 110 |
+| `BenchmarkPackMaxRects100Sprites` | ~8.0 ms | 4.9 MB | 6,045 |
+| `BenchmarkPackMaxRects100SpritesRotated` | ~11.0 ms | 6.1 MB | 6,529 |
+| `BenchmarkBuildAtlas20Sprites` *(full disk PNG build + quantize)* | ~3.9 ms | 3.0 MB | 1,548 |
+| `BenchmarkQuantizeToPaletted256x256` *(high-color histogram)* | ~53 ms | 5.6 MB | 66,572 |
 
 ## Running Tests
 
 ```bash
-go test -v ./...
 go vet ./...
+go test -v ./...
+go test -bench=. -benchmem -run='^$' ./...
 ```
 
----
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-Released under the [MIT License](LICENSE) by [Adhir2099](https://github.com/adhir2099).
+Released under the [MIT License](LICENSE) by [adhir2099](https://github.com/adhir2099).

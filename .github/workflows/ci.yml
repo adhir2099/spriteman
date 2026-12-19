@@ -24,12 +24,18 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.22.x'
+          go-version: '1.24.x'
+          cache: false
 
       - name: Verify formatting & static analysis
         run: go vet ./...
 
-      - name: Run unit & integration tests
+      - name: Run unit & integration tests (race detector on Unix)
+        if: runner.os != 'Windows'
+        run: go test -race -v ./...
+
+      - name: Run unit & integration tests (Windows)
+        if: runner.os == 'Windows'
         run: go test -v ./...
 
       - name: Build CLI binary & run smoke demo

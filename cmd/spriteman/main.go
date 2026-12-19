@@ -99,6 +99,9 @@ func runPack(args []string) error {
 	fs.BoolVar(&cfg.Square, "square", cfg.Square, "Force square atlas dimensions (width == height)")
 	fs.BoolVar(&cfg.Optimize, "optimize", cfg.Optimize, "Quantize to 8-bit 256-color indexed PNG for smaller file size")
 	fs.BoolVar(&cfg.AllowRotation, "allow-rotation", cfg.AllowRotation, "Allow 90-degree CW sprite rotation in MaxRects (json-hash / json-array)")
+	fs.StringVar(&cfg.GodotResPath, "res-path", cfg.GodotResPath, "Godot res:// directory prefix for texture path (e.g. res://assets/sprites)")
+	fs.BoolVar(&cfg.GodotGroupAnimations, "group-animations", cfg.GodotGroupAnimations, "Group numbered frames (e.g. hero_idle_1, hero_idle_2) into Godot SpriteFrames animations")
+	fs.Float64Var(&cfg.GodotFPS, "fps", cfg.GodotFPS, "Godot SpriteFrames animation FPS (default 10)")
 	fs.BoolVar(&cfg.Recursive, "recursive", cfg.Recursive, "Scan subdirectories recursively")
 	fs.BoolVar(&preview, "preview", true, "Render ASCII layout preview in terminal")
 	fs.BoolVar(&jsonOut, "json", false, "Print machine-readable JSON build report")
@@ -179,7 +182,7 @@ func runPack(args []string) error {
 func isValueFlag(arg string) bool {
 	name := strings.TrimLeft(arg, "-")
 	switch name {
-	case "config", "i", "input", "o", "output", "meta", "f", "format", "alg", "max-width", "max-height", "padding", "extrude":
+	case "config", "i", "input", "o", "output", "meta", "f", "format", "alg", "max-width", "max-height", "padding", "extrude", "res-path", "fps":
 		return true
 	default:
 		return false
@@ -490,7 +493,11 @@ func printUsage() {
     --dedupe                Alias identical frames to the same atlas coordinates (default true)
     --pot                   Force power-of-two texture dimensions (256, 512, 1024...)
     --square                Force square texture dimensions (width == height)
-    --optimize              Quantize to 8-bit 256-color indexed PNG for 50-70%% smaller files
+    --optimize              Quantize to 8-bit 256-color indexed PNG for smaller files
+    --allow-rotation        Allow 90° CW sprite rotation in MaxRects (json-hash / json-array)
+    --res-path <path>       Godot res:// texture directory prefix (with --format godot)
+    --group-animations      Group numbered frames into named Godot SpriteFrames animations
+    --fps <num>             Godot animation speed in FPS (default 10)
     --max-width <px>        Maximum atlas width (default 4096)
     --max-height <px>       Maximum atlas height (default 4096)
     --config <file>         Load options from a spriteman.json configuration file

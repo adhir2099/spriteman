@@ -37,9 +37,12 @@ type Config struct {
 	Dedupe     bool              `json:"dedupe"`
 	PowerOfTwo bool              `json:"powerOfTwo"`
 	Square     bool              `json:"square"`
-	Optimize      bool              `json:"optimize"`
-	Recursive     bool              `json:"recursive"`
-	AllowRotation bool              `json:"allowRotation,omitempty"`
+	Optimize             bool              `json:"optimize"`
+	Recursive            bool              `json:"recursive"`
+	AllowRotation        bool              `json:"allowRotation,omitempty"`
+	GodotResPath         string            `json:"godotResPath,omitempty"`
+	GodotGroupAnimations bool              `json:"godotGroupAnimations,omitempty"`
+	GodotFPS             float64           `json:"godotFps,omitempty"`
 }
 
 // DefaultConfig returns sensible production defaults for 2D game engines.
@@ -257,7 +260,11 @@ func Build(cfg Config) (*BuildReport, error) {
 		},
 	}
 
-	if err := exporter.Export(doc, cfg.Format, cfg.OutputMeta); err != nil {
+	if err := exporter.ExportWithOptions(doc, cfg.Format, cfg.OutputMeta, exporter.ExportOptions{
+		GodotResPath:         cfg.GodotResPath,
+		GodotGroupAnimations: cfg.GodotGroupAnimations,
+		GodotFPS:             cfg.GodotFPS,
+	}); err != nil {
 		return nil, fmt.Errorf("export metadata: %w", err)
 	}
 

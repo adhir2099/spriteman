@@ -92,3 +92,51 @@ func quoteJSON(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+func TestPackGodotGroupedAnimationsCLI(t *testing.T) {
+	tmp := t.TempDir()
+	demoDir := filepath.Join(tmp, "sprites")
+	if err := generateDemoSprites(demoDir); err != nil {
+		t.Fatal(err)
+	}
+	outPNG := filepath.Join(tmp, "godot", "rpg.png")
+	outTres := filepath.Join(tmp, "godot", "rpg.tres")
+
+	if err := run([]string{
+		"pack", demoDir,
+		"-o", outPNG,
+		"--format", "godot",
+		"--res-path", "res://assets/rpg",
+		"--group-animations",
+		"--fps", "12",
+		"--preview=false",
+		"--no-color",
+	}); err != nil {
+		t.Fatalf("run(pack --format godot --group-animations) failed: %v", err)
+	}
+
+	raw, err := os.ReadFile(outTres)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(raw)
+	if !containsAll(out, `path="res://assets/rpg/rpg.png"`, `"name": &"hero_idle"`, `"speed": 12.0`) {
+		t.Errorf("unexpected Godot grouped output:\n%s", out)
+	}
+}
+
+func containsAll(haystack string, needles ...string) bool {
+	for _, n := range needles {
+		found := false
+		for i := 0; i+len(n) <= len(haystack); i++ {
+			if haystack[i:i+len(n)] == n {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/adhir2099/spriteman/internal/packer"
@@ -90,9 +91,21 @@ func DefaultExtension(f Format) string {
 	}
 }
 
+// ExportOptions configures format-specific export behavior.
+type ExportOptions struct {
+	GodotResPath         string  // Godot res:// directory prefix for texture path (default "res://")
+	GodotGroupAnimations bool    // Group numbered sprite frames (e.g. hero_idle_1, hero_idle_2) into separate Godot animations
+	GodotFPS             float64 // Godot SpriteFrames animation speed (default 10.0)
+}
+
 // Export serializes doc in the requested Format and writes it to outPath.
 func Export(doc *AtlasDocument, format Format, outPath string) error {
-	data, err := Render(doc, format)
+	return ExportWithOptions(doc, format, outPath, ExportOptions{})
+}
+
+// ExportWithOptions serializes doc using format-specific options and writes it to outPath.
+func ExportWithOptions(doc *AtlasDocument, format Format, outPath string, opts ExportOptions) error {
+	data, err := RenderWithOptions(doc, format, opts)
 	if err != nil {
 		return err
 	}
@@ -101,6 +114,11 @@ func Export(doc *AtlasDocument, format Format, outPath string) error {
 
 // Render serializes doc into bytes according to format.
 func Render(doc *AtlasDocument, format Format) ([]byte, error) {
+	return RenderWithOptions(doc, format, ExportOptions{})
+}
+
+// RenderWithOptions serializes doc into bytes according to format and options.
+func RenderWithOptions(doc *AtlasDocument, format Format, opts ExportOptions) ([]byte, error) {
 	sorted := make([]FrameEntry, len(doc.Frames))
 	copy(sorted, doc.Frames)
 	sort.Slice(sorted, func(i, j int) bool {
@@ -129,7 +147,7 @@ func Render(doc *AtlasDocument, format Format) ([]byte, error) {
 		return json.MarshalIndent(payload, "", "  ")
 
 	case FormatGodot:
-		return renderGodotTres(sorted, doc.Meta), nil
+		return renderGodotTres(sorted, doc.Meta, opts), nil
 
 	case FormatCSS:
 		return renderCSS(sorted, doc.Meta), nil
@@ -191,14 +209,50 @@ func ParseJSONBytes(raw []byte) (*AtlasDocument, error) {
 	}, nil
 }
 
-func renderGodotTres(frames []FrameEntry, meta MetaInfo) []byte {
+var animFrameSuffixRe = regexp.MustCompile(`^(.*?)[_-](\d+)$`)
+
+func resolveGodotTexturePath(resPath, imageBase string) string {
+	trimmed := strings.TrimSpace(resPath)
+	if trimmed == "" {
+		return "res://" + imageBase
+	}
+	trimmed = strings.ReplaceAll(trimmed, "\\", "/")
+	if !strings.HasPrefix(trimmed, "res://") {
+		trimmed = "res://" + strings.TrimPrefix(trimmed, "/")
+	}
+	if strings.HasSuffix(strings.ToLower(trimmed), ".png") {
+		return trimmed
+	}
+	trimmed = strings.TrimRight(trimmed, "/")
+	if trimmed == "res:" {
+		return "res://" + imageBase
+	}
+	return trimmed + "/" + imageBase
+}
+
+type godotAnimFrame struct {
+	subID    string
+	name     string
+	frameNum int
+	hasNum   bool
+}
+
+func renderGodotTres(frames []FrameEntry, meta MetaInfo, opts ExportOptions) []byte {
 	var b strings.Builder
 	loadSteps := len(frames) + 2
-	fmt.Fprintf(&b, "[gd_resource type=\"SpriteFrames\" load_steps=%d format=3]\n\n", loadSteps)
-	fmt.Fprintf(&b, "[ext_resource type=\"Texture2D\" path=\"res://%s\" id=\"1_atlas\"]\n\n", meta.Image)
+	texPath := resolveGodotTexturePath(opts.GodotResPath, meta.Image)
+	fps := opts.GodotFPS
+	if fps <= 0 {
+		fps = 10.0
+	}
 
+	fmt.Fprintf(&b, "[gd_resource type=\"SpriteFrames\" load_steps=%d format=3]\n\n", loadSteps)
+	fmt.Fprintf(&b, "[ext_resource type=\"Texture2D\" path=%q id=\"1_atlas\"]\n\n", texPath)
+
+	subIDs := make([]string, len(frames))
 	for i, f := range frames {
 		subID := fmt.Sprintf("AtlasTexture_%d", i+1)
+		subIDs[i] = subID
 		fmt.Fprintf(&b, "[sub_resource type=\"AtlasTexture\" id=%q]\n", subID)
 		fmt.Fprintf(&b, "atlas = ExtResource(\"1_atlas\")\n")
 		fmt.Fprintf(&b, "region = Rect2(%d, %d, %d, %d)\n", f.Frame.X, f.Frame.Y, f.Frame.Width, f.Frame.Height)
@@ -212,20 +266,79 @@ func renderGodotTres(frames []FrameEntry, meta MetaInfo) []byte {
 	}
 
 	b.WriteString("[resource]\n")
-	b.WriteString("animations = [{\n")
-	b.WriteString("\"frames\": [")
-	for i := range frames {
-		if i > 0 {
+	b.WriteString("animations = [")
+
+	if !opts.GodotGroupAnimations {
+		b.WriteString("{\n")
+		b.WriteString("\"frames\": [")
+		for i, subID := range subIDs {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			fmt.Fprintf(&b, "{\n\"duration\": 1.0,\n\"texture\": SubResource(%q)\n}", subID)
+		}
+		b.WriteString("],\n")
+		b.WriteString("\"loop\": true,\n")
+		b.WriteString("\"name\": &\"default\",\n")
+		fmt.Fprintf(&b, "\"speed\": %.1f\n", fps)
+		b.WriteString("}]\n")
+		return []byte(b.String())
+	}
+
+	// Group frames by prefix (stripping trailing _N or -N) and sort naturally by frame number.
+	groups := make(map[string][]godotAnimFrame)
+	for i, f := range frames {
+		animName := f.Name
+		frameNum := 0
+		hasNum := false
+		if m := animFrameSuffixRe.FindStringSubmatch(f.Name); len(m) == 3 && m[1] != "" {
+			if n, err := strconv.Atoi(m[2]); err == nil {
+				animName = m[1]
+				frameNum = n
+				hasNum = true
+			}
+		}
+		groups[animName] = append(groups[animName], godotAnimFrame{
+			subID:    subIDs[i],
+			name:     f.Name,
+			frameNum: frameNum,
+			hasNum:   hasNum,
+		})
+	}
+
+	animNames := make([]string, 0, len(groups))
+	for name := range groups {
+		animNames = append(animNames, name)
+	}
+	sort.Strings(animNames)
+
+	for gIdx, animName := range animNames {
+		gFrames := groups[animName]
+		sort.Slice(gFrames, func(i, j int) bool {
+			if gFrames[i].hasNum && gFrames[j].hasNum && gFrames[i].frameNum != gFrames[j].frameNum {
+				return gFrames[i].frameNum < gFrames[j].frameNum
+			}
+			return gFrames[i].name < gFrames[j].name
+		})
+
+		if gIdx > 0 {
 			b.WriteString(", ")
 		}
-		subID := fmt.Sprintf("AtlasTexture_%d", i+1)
-		fmt.Fprintf(&b, "{\n\"duration\": 1.0,\n\"texture\": SubResource(%q)\n}", subID)
+		b.WriteString("{\n")
+		b.WriteString("\"frames\": [")
+		for i, gf := range gFrames {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			fmt.Fprintf(&b, "{\n\"duration\": 1.0,\n\"texture\": SubResource(%q)\n}", gf.subID)
+		}
+		b.WriteString("],\n")
+		b.WriteString("\"loop\": true,\n")
+		fmt.Fprintf(&b, "\"name\": &%q,\n", animName)
+		fmt.Fprintf(&b, "\"speed\": %.1f\n", fps)
+		b.WriteString("}")
 	}
-	b.WriteString("],\n")
-	b.WriteString("\"loop\": true,\n")
-	b.WriteString("\"name\": &\"default\",\n")
-	b.WriteString("\"speed\": 10.0\n")
-	b.WriteString("}]\n")
+	b.WriteString("]\n")
 
 	return []byte(b.String())
 }

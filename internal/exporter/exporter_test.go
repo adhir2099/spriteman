@@ -85,3 +85,46 @@ func TestRenderGodotAndCSS(t *testing.T) {
 		t.Errorf("unexpected CSS output:\n%s", cssStr)
 	}
 }
+
+func TestRenderGodotAnimationGroupingAndResPath(t *testing.T) {
+	doc := &AtlasDocument{
+		Frames: []FrameEntry{
+			{Name: "hero_idle_1", Frame: packer.Rect{X: 0, Y: 0, Width: 16, Height: 16}},
+			{Name: "hero_idle_10", Frame: packer.Rect{X: 32, Y: 0, Width: 16, Height: 16}},
+			{Name: "hero_idle_2", Frame: packer.Rect{X: 16, Y: 0, Width: 16, Height: 16}},
+			{Name: "hero_attack_1", Frame: packer.Rect{X: 48, Y: 0, Width: 16, Height: 16}},
+			{Name: "coin", Frame: packer.Rect{X: 64, Y: 0, Width: 16, Height: 16}},
+		},
+		Meta: MetaInfo{
+			Image: "characters.png",
+			Size:  Size2D{W: 128, H: 32},
+		},
+	}
+
+	raw, err := RenderWithOptions(doc, FormatGodot, ExportOptions{
+		GodotResPath:         "res://assets/sprites",
+		GodotGroupAnimations: true,
+		GodotFPS:             12,
+	})
+	if err != nil {
+		t.Fatalf("RenderWithOptions(godot) failed: %v", err)
+	}
+	out := string(raw)
+
+	if !strings.Contains(out, `path="res://assets/sprites/characters.png"`) {
+		t.Errorf("expected custom res:// texture path in output:\n%s", out)
+	}
+	for _, wantAnim := range []string{`"name": &"coin"`, `"name": &"hero_attack"`, `"name": &"hero_idle"`, `"speed": 12.0`} {
+		if !strings.Contains(out, wantAnim) {
+			t.Errorf("expected %s in grouped Godot output:\n%s", wantAnim, out)
+		}
+	}
+
+	// Verify natural numeric frame order for hero_idle: frame 1 (AtlasTexture_3), frame 2 (AtlasTexture_5), frame 10 (AtlasTexture_4)
+	// Sorted alphabetically: [0]=coin (AtlasTexture_1), [1]=hero_attack_1 (AtlasTexture_2), [2]=hero_idle_1 (AtlasTexture_3), [3]=hero_idle_10 (AtlasTexture_4), [4]=hero_idle_2 (AtlasTexture_5)
+	idxFrame2 := strings.Index(out, `SubResource("AtlasTexture_5")`)
+	idxFrame10 := strings.Index(out, `SubResource("AtlasTexture_4")`)
+	if idxFrame2 == -1 || idxFrame10 == -1 || idxFrame2 > idxFrame10 {
+		t.Errorf("expected hero_idle_2 (AtlasTexture_5) to appear before hero_idle_10 (AtlasTexture_4):\n%s", out)
+	}
+}
